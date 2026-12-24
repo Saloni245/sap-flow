@@ -1,0 +1,118 @@
+@page
+@model SapProject.Pages.AlertasFefoModel
+@{
+    ViewData["Title"] = "Alertas FEFO & Estoque";
+}
+
+@if (TempData["SuccessMessage"] is string msg)
+{
+    <div class="alert alert-success alert-dismissible fade show">
+        <i class="bi bi-check-circle-fill me-2"></i>@msg
+        <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+    </div>
+}
+
+@if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+{
+    <div class="alert alert-danger">
+        <i class="bi bi-exclamation-octagon-fill me-2"></i>@Model.ErrorMessage
+    </div>
+}
+
+<div class="card shadow-sm border-0 mb-4">
+    <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+        <div>
+            <h5 class="mb-0 fw-semibold">
+                <i class="bi bi-exclamation-triangle-fill text-warning me-2"></i>Alertas FEFO &amp; Estoque Mínimo
+            </h5>
+            <small class="text-muted">Cruzamento automático de <code>API_MATERIAL_STOCK_SRV</code> + <code>API_BATCH_SRV</code> (Hangfire a cada 15 min)</small>
+        </div>
+        <form method="post" asp-page-handler="VerificarAgora">
+            <button type="submit" class="btn btn-primary">
+                <i class="bi bi-play-circle me-1"></i>Verificar Agora
+            </button>
+        </form>
+    </div>
+    <div class="card-body p-0">
+        @if (Model.Alertas.Count == 0)
+        {
+            <div class="p-4 text-center text-muted">
+                Nenhum alerta ativo no momento. Clique em <strong>Verificar Agora</strong> para consultar o SAP Gateway.
+            </div>
+        }
+        else
+        {
+            <div class="table-responsive">
+                <table class="table table-hover align-middle mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Severidade</th>
+                            <th>Tipo</th>
+                            <th>Material SAP</th>
+                            <th>Lote</th>
+                            <th class="text-end">Saldo Atual</th>
+                            <th class="text-end">Est. Mínimo</th>
+                            <th>Validade</th>
+                            <th class="text-end">Dias p/ Vencer</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach (var a in Model.Alertas)
+                        {
+                            var sevClass = a.Severidade == "Critico" ? "bg-danger" : "bg-warning text-dark";
+                            <tr>
+                                <td><span class="badge @sevClass">@a.Severidade</span></td>
+                                <td><span class="badge bg-secondary">@a.TipoAlerta</span></td>
+                                <td>
+                                    <div class="fw-semibold font-monospace">@a.MaterialSap</div>
+                                    <small class="text-muted">@a.DescricaoMaterial</small>
+                                </td>
+                                <td class="font-monospace">@a.Lote</td>
+                                <td class="text-end fw-semibold">@a.QuantidadeAtual.ToString("N2") @a.Unidade</td>
+                                <td class="text-end text-muted">@a.EstoqueMinimo.ToString("N2") @a.Unidade</td>
+                                <td>@(a.DataValidade?.ToString("dd/MM/yyyy") ?? "-")</td>
+                                <td class="text-end fw-bold @(a.DiasParaVencer <= 5 ? "text-danger" : "text-warning")">
+                                    @(a.DiasParaVencer.HasValue ? $"{a.DiasParaVencer} d" : "-")
+                                </td>
+                            </tr>
+                        }
+                    </tbody>
+                </table>
+            </div>
+        }
+    </div>
+</div>
+
+<div class="card shadow-sm border-0">
+    <div class="card-header bg-white py-3">
+        <h6 class="mb-0 fw-semibold">
+            <i class="bi bi-sliders me-2"></i>Parâmetros de Estoque Mínimo e Janela FEFO
+        </h6>
+    </div>
+    <div class="card-body p-0">
+        <div class="table-responsive">
+            <table class="table table-sm align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th>Material SAP</th>
+                        <th>Descrição</th>
+                        <th class="text-end">Estoque Mínimo</th>
+                        <th class="text-end">Alerta Validade (dias)</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var cfg in Model.Configuracoes)
+                    {
+                        <tr>
+                            <td class="font-monospace">@cfg.MaterialSap</td>
+                            <td>@cfg.Descricao</td>
+                            <td class="text-end">@cfg.EstoqueMinimo.ToString("N0") @cfg.Unidade</td>
+                            <td class="text-end">&le; @cfg.DiasAlertaValidade dias</td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+

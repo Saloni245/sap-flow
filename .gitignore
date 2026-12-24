@@ -1,0 +1,48 @@
+# .NET / Build
+bin/
+obj/
+out/
+publish/
+artifacts/
+*.dll
+*.exe
+*.pdb
+*.cache
+project.lock.json
+project.fragment.lock.json
+
+# Testes e Cobertura
+TestResults/
+coverage*/
+*.coverage
+*.coveragexml
+
+# Visual Studio / Rider / VS Code
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.sln.docstates
+*.userprefs
+*.userosscache
+
+# Segredos e Configurações Locais
+.env
+.env.*
+!.env.example
+appsettings.Development.json
+appsettings.Local.json
+secrets.json
+
+# Dados de Runtime / Mock / Logs
+data/
+logs/
+*.log
+*.db
+*.sqlite
+
+# Sistema Operacional
+Thumbs.db
+Desktop.ini
+.DS_Store

@@ -1,0 +1,170 @@
+﻿@page
+@model SapProject.Pages.IndexModel
+@{
+    ViewData["Title"] = "Upload & Revisão de Pedido";
+}
+
+<div class="row g-4">
+    <div class="col-12">
+        <div class="card shadow-sm border-0">
+            <div class="card-header bg-white py-3">
+                <h5 class="mb-0 fw-semibold">
+                    <i class="bi bi-cloud-upload text-primary me-2"></i>Importar Pedido de Compra (PDF &rarr; IA &rarr; SAP OData V2)
+                </h5>
+            </div>
+            <div class="card-body">
+                @if (!string.IsNullOrWhiteSpace(Model.ErrorMessage))
+                {
+                    <div class="alert alert-danger d-flex align-items-center justify-content-between">
+                        <div>
+                            <i class="bi bi-x-circle-fill me-2"></i>@Model.ErrorMessage
+                        </div>
+                        @if (Model.ExistingPedidoId.HasValue)
+                        {
+                            <a asp-page="/Fila" class="btn btn-sm btn-outline-danger ms-3">Ver na Fila (#@Model.ExistingPedidoId)</a>
+                        }
+                    </div>
+                }
+
+                @if (!string.IsNullOrWhiteSpace(Model.SuccessMessage))
+                {
+                    <div class="alert alert-success">
+                        <i class="bi bi-check-circle-fill me-2"></i>@Model.SuccessMessage
+                    </div>
+                }
+
+                <form method="post" enctype="multipart/form-data" asp-page-handler="Upload" class="row g-3 align-items-end">
+                    <div class="col-md-8">
+                        <label for="pdfFile" class="form-label fw-medium">Arquivo PDF do Pedido</label>
+                        <input type="file" class="form-control" id="pdfFile" name="PdfFile" accept=".pdf" required />
+                    </div>
+                    <div class="col-md-4">
+                        <button type="submit" class="btn btn-primary w-100">
+                            <i class="bi bi-magic me-1"></i>Extrair com Gemini IA
+                        </button>
+                    </div>
+                </form>
+
+                @if (Model.SampleFiles.Count > 0)
+                {
+                    <div class="mt-3 pt-3 border-top">
+                        <span class="small text-muted me-2">Testar com PDF de exemplo (<code>/samples</code>):</span>
+                        @foreach (var sample in Model.SampleFiles)
+                        {
+                            <form method="post" asp-page-handler="UseSample" class="d-inline">
+                                <input type="hidden" name="sampleName" value="@sample" />
+                                <button type="submit" class="btn btn-outline-secondary btn-sm me-1 mb-1">
+                                    <i class="bi bi-file-earmark-pdf me-1"></i>@sample
+                                </button>
+                            </form>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    </div>
+
+    @if (Model.PedidoAtual is not null)
+    {
+        <div class="col-12">
+            <div class="card shadow-sm border-0">
+                <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+                    <h5 class="mb-0 fw-semibold">
+                        <i class="bi bi-check2-square text-success me-2"></i>Revisão De-Para &mdash; Pedido #@Model.PedidoAtual.Id (@Model.PedidoAtual.NumeroPedidoCliente)
+                    </h5>
+                    <span class="badge bg-secondary font-monospace">SHA-256: @Model.PedidoAtual.HashSha256[..12]...</span>
+                </div>
+                <div class="card-body">
+                    <form method="post" asp-page-handler="Approve">
+                        <input type="hidden" name="pedidoId" value="@Model.PedidoAtual.Id" />
+
+                        <div class="row g-3 mb-4">
+                            <div class="col-md-3">
+                                <label class="form-label small text-muted">CNPJ Extraído</label>
+                                <input type="text" class="form-control bg-light" value="@Model.PedidoAtual.CnpjCliente" readonly />
+                            </div>
+                            <div class="col-md-4">
+                                <label class="form-label small text-muted">Cliente</label>
+                                <input type="text" class="form-control bg-light" value="@Model.PedidoAtual.NomeCliente" readonly />
+                            </div>
+                            <div class="col-md-3">
+                                <label class="form-label small text-muted">SoldToParty SAP (API_BUSINESS_PARTNER)</label>
+                                <input type="text" name="soldToPartySap" class="form-control" value="@Model.PedidoAtual.SoldToPartySap" required />
+                            </div>
+                            <div class="col-md-2">
+                                <label class="form-label small text-muted">Entrega Desejada</label>
+                                <input type="text" class="form-control bg-light" value="@(Model.PedidoAtual.DataEntregaDesejada?.ToString("dd/MM/yyyy") ?? "Padrão (+3d)")" readonly />
+                            </div>
+                        </div>
+
+                        <div class="table-responsive">
+                            <table class="table table-hover align-middle">
+                                <thead class="table-light">
+                                    <tr>
+                                        <th>SKU Cliente</th>
+                                        <th>Descrição no PDF</th>
+                                        <th class="text-end">Qtd</th>
+                                        <th>Unid.</th>
+                                        <th style="min-width: 320px;">Material SAP (De-Para)</th>
+                                        <th>Origem</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    @foreach (var item in Model.PedidoAtual.Itens)
+                                    {
+                                        <tr>
+                                            <td class="fw-semibold font-monospace">@item.CodigoSkuCliente</td>
+                                            <td>@item.DescricaoCliente</td>
+                                            <td class="text-end">@item.Quantidade.ToString("N2")</td>
+                                            <td>@item.Unidade</td>
+                                            <td>
+                                                <select name="materialMap[@item.Id]" class="form-select form-select-sm" required>
+                                                    <option value="">-- Selecione o Material SAP --</option>
+                                                    @foreach (var prod in Model.SapProducts)
+                                                    {
+                                                        <option value="@prod.Product" selected="@(prod.Product == item.MaterialSap)">
+                                                            @prod.Product - @prod.ProductDescription (@prod.BaseUnit)
+                                                        </option>
+                                                    }
+                                                </select>
+                                            </td>
+                                            <td>
+                                                @if (!string.IsNullOrWhiteSpace(item.MaterialSap) && !item.SugeridoPorIa)
+                                                {
+                                                    <span class="badge bg-success">De-Para Salvo</span>
+                                                }
+                                                else if (item.SugeridoPorIa)
+                                                {
+                                                    <span class="badge bg-info text-dark">
+                                                        IA (@(((item.ConfiancaIa ?? 0) * 100).ToString("N0"))%)
+                                                    </span>
+                                                }
+                                                else
+                                                {
+                                                    <span class="badge bg-warning text-dark">Manual</span>
+                                                }
+                                            </td>
+                                        </tr>
+                                    }
+                                </tbody>
+                            </table>
+                        </div>
+
+                        <div class="d-flex justify-content-between align-items-center mt-3">
+                            <button class="btn btn-outline-secondary btn-sm" type="button" data-bs-toggle="collapse" data-bs-target="#rawJsonCollapse">
+                                <i class="bi bi-code-slash me-1"></i>Ver JSON Extraído
+                            </button>
+                            <button type="submit" class="btn btn-success btn-lg">
+                                <i class="bi bi-send-check me-2"></i>Aprovar e Enviar p/ SAP
+                            </button>
+                        </div>
+
+                        <div class="collapse mt-3" id="rawJsonCollapse">
+                            <pre class="bg-dark text-light p-3 rounded small mb-0">@Model.PedidoAtual.JsonExtraido</pre>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    }
+</div>

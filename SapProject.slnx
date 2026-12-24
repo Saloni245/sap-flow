@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="SapProject/SapProject.csproj" />
+  <Project Path="sap-mock/sap-mock.csproj" />
+  <Project Path="SapProject.Tests/SapProject.Tests.csproj" />
+</Solution>

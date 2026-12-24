@@ -1,0 +1,57 @@
+services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:2022-latest
+    container_name: sapflow-sqlserver
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:-SapFlow@2026!}
+      MSSQL_PID: "Express"
+    ports:
+      - "1433:1433"
+    volumes:
+      - sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P \"${MSSQL_SA_PASSWORD:-SapFlow@2026!}\" -C -Q \"SELECT 1\" || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  sap-mock:
+    build:
+      context: ./sap-mock
+      dockerfile: Dockerfile
+    container_name: sapflow-sap-mock
+    environment:
+      SapMock__Username: ${SAP_MOCK_USER:-sap_integ}
+      SapMock__Password: ${SAP_MOCK_PASS:-SapFlow2026!}
+      SapMock__DataDirectory: /app/data
+    ports:
+      - "5100:8080"
+    volumes:
+      - sap_mock_data:/app/data
+
+  sap-flow-web:
+    build:
+      context: ./SapProject
+      dockerfile: Dockerfile
+    container_name: sapflow-web
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+      sap-mock:
+        condition: service_started
+    environment:
+      ConnectionStrings__DefaultConnection: "Server=sqlserver,1433;Database=sapflow;User Id=sa;Password=${MSSQL_SA_PASSWORD:-SapFlow@2026!};TrustServerCertificate=True;"
+      SapGateway__BaseUrl: "http://sap-mock:8080"
+      SapGateway__Username: ${SAP_MOCK_USER:-sap_integ}
+      SapGateway__Password: ${SAP_MOCK_PASS:-SapFlow2026!}
+      Gemini__ApiKey: ${GEMINI_API_KEY:-}
+      Gemini__Model: "gemini-3.5-flash-lite"
+    volumes:
+      - ./samples:/app/samples:ro
+    ports:
+      - "5080:8080"
+
+volumes:
+  sqlserver_data:
+  sap_mock_data:
