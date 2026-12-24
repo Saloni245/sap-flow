@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace SapProject.Services;
 
@@ -34,8 +36,7 @@ public class GeminiOrderParserService(HttpClient httpClient, IConfiguration conf
         var apiKey = configuration["Gemini:ApiKey"];
         if (string.IsNullOrWhiteSpace(apiKey) || apiKey == "your_gemini_api_key_here")
         {
-            throw new InvalidOperationException(
-                "Chave da API do Google Gemini não configurada. Defina Gemini:ApiKey em appsettings.Development.json, User Secrets ou na variável de ambiente Gemini__ApiKey.");
+            return ExtractFallbackLocal(pdfText, sapCatalog);
         }
 
         var model = configuration["Gemini:Model"] ?? "gemini-3.5-flash-lite";
@@ -117,6 +118,85 @@ public class GeminiOrderParserService(HttpClient httpClient, IConfiguration conf
                      ?? throw new InvalidOperationException("Não foi possível desserializar o JSON retornado pelo Gemini.");
 
         return (parsed, rawJson);
+    }
+
+    /// <summary>
+    /// Fallback parser when GEMINI_API_KEY is not configured, allowing /samples and structured B2B PDFs to work out of the box.
+    /// </summary>
+    private static (GeminiExtractedOrder Order, string RawJson) ExtractFallbackLocal(
+        string pdfText,
+        IReadOnlyList<SapProduct> sapCatalog)
+    {
+        var poMatch = Regex.Match(pdfText, @"(PO-\d{4}-\d+)", RegexOptions.IgnoreCase);
+        var cnpjMatch = Regex.Match(pdfText, @"\d{2}\.?\d{3}\.?\d{3}/?\d{4}-?\d{2}");
+        var clienteMatch = Regex.Match(pdfText, @"Cliente:\s*(.+?)(?=CNPJ:|$)", RegexOptions.IgnoreCase | RegexOptions.Singleline);
+        var entregaMatch = Regex.Match(pdfText, @"Entrega Desejada:\s*(\d{4}-\d{2}-\d{2})", RegexOptions.IgnoreCase);
+
+        var numeroPedido = poMatch.Success ? poMatch.Groups[1].Value : $"PO-{DateTime.UtcNow:yyyyMMddHHmm}";
+        var cnpj = cnpjMatch.Success ? new string(cnpjMatch.Value.Where(char.IsDigit).ToArray()) : string.Empty;
+        var nomeCliente = clienteMatch.Success ? clienteMatch.Groups[1].Value.Trim() : "Cliente B2B";
+        var dataEntrega = entregaMatch.Success ? entregaMatch.Groups[1].Value : null;
+
+        var itens = new List<GeminiExtractedItem>();
+        var itemRegex = new Regex(@"([A-Z]{2,5}-[A-Z0-9-]+)\s*\|\s*([^|\r\n]+?)\s*\|\s*(\d+(?:[.,]\d+)?)\s*\|\s*(CX|UN|PC|SC|KG)", RegexOptions.IgnoreCase);
+
+        foreach (Match m in itemRegex.Matches(pdfText))
+        {
+            var sku = m.Groups[1].Value.Trim();
+            var desc = m.Groups[2].Value.Trim();
+            var qtyRaw = m.Groups[3].Value.Replace(',', '.');
+            var qty = decimal.TryParse(qtyRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var q) ? q : 1m;
+            var unit = m.Groups[4].Value.Trim().ToUpperInvariant();
+
+            var (suggestedMat, confidence) = MatchCatalogByKeywords(desc, sapCatalog);
+            itens.Add(new GeminiExtractedItem(sku, desc, qty, unit, suggestedMat, confidence));
+        }
+
+        var order = new GeminiExtractedOrder(numeroPedido, cnpj, nomeCliente, dataEntrega, itens);
+        var rawJson = JsonSerializer.Serialize(order, new JsonSerializerOptions { WriteIndented = true });
+        return (order, rawJson);
+    }
+
+    private static (string? Material, decimal? Confidence) MatchCatalogByKeywords(string description, IReadOnlyList<SapProduct> catalog)
+    {
+        var tokens = description.Split([' ', '-', '/', '.'], StringSplitOptions.RemoveEmptyEntries)
+            .Where(t => t.Length >= 4)
+            .Select(t => RemoveDiacritics(t).ToLowerInvariant())
+            .ToHashSet();
+
+        if (tokens.Count == 0 || catalog.Count == 0)
+            return (null, null);
+
+        SapProduct? best = null;
+        var bestScore = 0;
+
+        foreach (var prod in catalog)
+        {
+            var prodTokens = RemoveDiacritics(prod.ProductDescription).ToLowerInvariant()
+                .Split([' ', '-', '/', '.'], StringSplitOptions.RemoveEmptyEntries);
+            var score = prodTokens.Count(t => tokens.Contains(t));
+            if (score > bestScore)
+            {
+                bestScore = score;
+                best = prod;
+            }
+        }
+
+        return best is not null && bestScore > 0
+            ? (best.Product, Math.Min(0.95m, 0.50m + bestScore * 0.15m))
+            : (null, null);
+    }
+
+    private static string RemoveDiacritics(string text)
+    {
+        var normalized = text.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(normalized.Length);
+        foreach (var c in normalized)
+        {
+            if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.NonSpacingMark)
+                sb.Append(c);
+        }
+        return sb.ToString().Normalize(NormalizationForm.FormC);
     }
 }
 

@@ -36,7 +36,8 @@ appsettings.Local.json
 secrets.json
 
 # Dados de Runtime / Mock / Logs
-data/
+/data/
+/sap-mock/data/
 logs/
 *.log
 *.db

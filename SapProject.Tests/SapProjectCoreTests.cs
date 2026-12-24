@@ -188,6 +188,36 @@ public class SapProjectCoreTests : IClassFixture<SapMockFactory>
         Assert.Equal("MAT-FRANGO-001", dePara.MaterialSap);
     }
 
+    [Fact]
+    public async Task GeminiOrderParserService_WithoutApiKey_UsesFallbackForSamplePdf()
+    {
+        var samplePath = Path.GetFullPath(Path.Combine(
+            AppContext.BaseDirectory, "..", "..", "..", "..", "samples", "pedido_01_vale_verde_novos_skus.pdf"));
+        var bytes = await File.ReadAllBytesAsync(samplePath);
+        var (pdfText, _) = new PdfExtractorService().ExtractTextAndHash(bytes);
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["Gemini:ApiKey"] = "" })
+            .Build();
+        var parser = new GeminiOrderParserService(new HttpClient(), config);
+
+        List<SapProduct> catalog =
+        [
+            new("MAT-FRANGO-001", "Peito de Frango Resfriado Caixa 10kg", "CX", "CARNES"),
+            new("MAT-OLEO-002", "Óleo de Soja Refinado Balde 20L", "UN", "OLEOS"),
+            new("MAT-QUEIJO-005", "Queijo Mussarela Peça 4kg", "PC", "LATICINIOS")
+        ];
+
+        var (order, _) = await parser.ExtractOrderAsync(pdfText, catalog);
+
+        Assert.Equal("PO-2026-1001", order.NumeroPedido);
+        Assert.Equal("12345678000190", order.Cnpj);
+        Assert.Equal(3, order.Itens.Count);
+        Assert.Equal("MAT-FRANGO-001", order.Itens[0].MaterialSapSugerido);
+        Assert.Equal("MAT-OLEO-002", order.Itens[1].MaterialSapSugerido);
+        Assert.Equal("MAT-QUEIJO-005", order.Itens[2].MaterialSapSugerido);
+    }
+
     private sealed class FakeBackgroundJobClient : Hangfire.IBackgroundJobClient
     {
         public int EnqueuedCount { get; private set; }
