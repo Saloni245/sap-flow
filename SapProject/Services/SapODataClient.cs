@@ -40,6 +40,11 @@ public record SapSalesOrderItemPayload(
     decimal RequestedQuantity,
     string RequestedQuantityUnit);
 
+public record SapSalesOrderLookup(
+    string SalesOrder,
+    string SoldToParty,
+    string PurchaseOrderByCustomer);
+
 public record SapSalesOrderDeepInsertResult(
     bool Success,
     int StatusCode,
@@ -72,6 +77,22 @@ public class SapODataClient(HttpClient httpClient)
 
     public Task<List<SapBatch>> GetBatchesAsync(CancellationToken ct = default)
         => GetAllPaginatedAsync<SapBatch>("/sap/opu/odata/sap/API_BATCH_SRV/Batch", ct);
+
+    public async Task<SapSalesOrderLookup?> FindSalesOrderByCustomerPoAsync(
+        string purchaseOrderByCustomer,
+        string? soldToParty = null,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(purchaseOrderByCustomer)) return null;
+
+        var escapedPo = purchaseOrderByCustomer.Replace("'", "''");
+        var url = $"/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder?$filter=PurchaseOrderByCustomer eq '{Uri.EscapeDataString(escapedPo)}'";
+        var orders = await GetAllPaginatedAsync<SapSalesOrderLookup>(url, ct);
+
+        return string.IsNullOrWhiteSpace(soldToParty)
+            ? orders.FirstOrDefault()
+            : orders.FirstOrDefault(o => o.SoldToParty == soldToParty);
+    }
 
     public async Task<SapSalesOrderDeepInsertResult> CreateSalesOrderDeepInsertAsync(
         string soldToParty,

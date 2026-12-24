@@ -32,7 +32,45 @@ public class SapIntegrationJobs(
 
         pedido.Status = StatusPedido.Processando;
         pedido.AtualizadoEm = DateTime.UtcNow;
+        pedido.VersionToken = Guid.NewGuid();
         await db.SaveChangesAsync();
+
+        // Pre-POST idempotency check in SAP (prevents duplicate Sales Order after timeout/lost response)
+        try
+        {
+            var existingSapOrder = await sapClient.FindSalesOrderByCustomerPoAsync(
+                pedido.NumeroPedidoCliente,
+                pedido.SoldToPartySap);
+
+            if (existingSapOrder is not null)
+            {
+                pedido.Status = StatusPedido.Sincronizado;
+                pedido.SalesOrderSap = existingSapOrder.SalesOrder;
+                pedido.MensagemErro = null;
+                pedido.AtualizadoEm = DateTime.UtcNow;
+                pedido.VersionToken = Guid.NewGuid();
+
+                db.LogsIntegracaoSap.Add(new LogIntegracaoSap
+                {
+                    PedidoImportadoId = pedido.Id,
+                    Endpoint = $"/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder?$filter=PurchaseOrderByCustomer eq '{pedido.NumeroPedidoCliente}'",
+                    MetodoHttp = "GET",
+                    StatusCode = 200,
+                    PayloadEnvio = string.Empty,
+                    RespostaSap = $"Ordem já existente no SAP: {existingSapOrder.SalesOrder} (idempotência pré-POST).",
+                    Sucesso = true,
+                    CriadoEm = DateTime.UtcNow
+                });
+
+                await db.SaveChangesAsync();
+                logger.LogInformation("Pedido {PedidoId} já existia no SAP como ordem {SalesOrder}.", pedido.Id, existingSapOrder.SalesOrder);
+                return;
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Falha na consulta pré-POST de idempotência para o pedido {PedidoId}; prosseguindo.", pedido.Id);
+        }
 
         var itemNumber = 10;
         var sapItems = pedido.Itens.Select(i =>
@@ -92,15 +130,24 @@ public class SapIntegrationJobs(
             pedido.Status = StatusPedido.Sincronizado;
             pedido.SalesOrderSap = result.SalesOrderNumber;
             pedido.MensagemErro = null;
-        }
-        else
-        {
-            pedido.Status = StatusPedido.Erro;
-            pedido.MensagemErro = $"SAP retornou HTTP {result.StatusCode}: {result.RawResponse}";
+            pedido.VersionToken = Guid.NewGuid();
+            pedido.AtualizadoEm = DateTime.UtcNow;
+            await db.SaveChangesAsync();
+            return;
         }
 
+        pedido.Status = StatusPedido.Erro;
+        pedido.MensagemErro = $"SAP retornou HTTP {result.StatusCode}: {result.RawResponse}";
+        pedido.VersionToken = Guid.NewGuid();
         pedido.AtualizadoEm = DateTime.UtcNow;
         await db.SaveChangesAsync();
+
+        // Transient HTTP errors (5xx / 429 / 408) throw so Hangfire AutomaticRetry re-attempts
+        if (result.StatusCode >= 500 || result.StatusCode is 429 or 408)
+        {
+            throw new HttpRequestException(
+                $"Erro transitório do SAP Gateway (HTTP {result.StatusCode}): {result.RawResponse}");
+        }
     }
 
     public async Task VerificarEstoqueFefoAsync()

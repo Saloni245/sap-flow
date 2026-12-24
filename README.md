@@ -65,15 +65,13 @@ flowchart LR
 4. **De-Para SKUs (`/DePara`):** Gestão dos vínculos aprendidos (`CNPJ + SKU Cliente ↔ Material SAP`).
 5. **Hangfire Dashboard (`/hangfire`):** Monitoramento em tempo real dos jobs e retries.
 
-*(Espaço para vídeo demo / screenshots após publicação)*
-
 ---
 
 ## Como Executar
 
 ### Pré-requisitos
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (ou .NET 11 SDK para rodar localmente)
-- Uma chave de API do [Google AI Studio](https://aistudio.google.com/) (`GEMINI_API_KEY`)
+- *(Opcional)* Uma chave de API do [Google AI Studio](https://aistudio.google.com/) (`GEMINI_API_KEY`). **Sem chave configurada, o sistema ativa automaticamente um parser local de fallback**, permitindo testar os PDFs de `/samples` imediatamente sem nenhum cadastro externo.
 
 ### Subir tudo com Docker Compose
 1. Configure sua chave do Gemini em `SapProject/appsettings.Development.json` ou via variável de ambiente `GEMINI_API_KEY`.

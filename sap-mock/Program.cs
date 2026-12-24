@@ -109,7 +109,13 @@ app.MapGet("/sap/opu/odata/sap/API_BATCH_SRV/Batch", (HttpRequest req, SapMockSt
 // 5. API_SALES_ORDER_SRV (GET + POST Deep Insert)
 app.MapGet("/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder", (HttpRequest req, SapMockStore store) =>
 {
-    return ODataCollection(req, store.GetSalesOrders());
+    IEnumerable<SalesOrderDto> data = store.GetSalesOrders();
+    if (ExtractFilterValue(req, "PurchaseOrderByCustomer") is { } poNumber)
+        data = data.Where(o => string.Equals(o.PurchaseOrderByCustomer, poNumber, StringComparison.OrdinalIgnoreCase));
+    if (ExtractFilterValue(req, "SoldToParty") is { } soldTo)
+        data = data.Where(o => o.SoldToParty == soldTo);
+
+    return ODataCollection(req, data);
 });
 
 app.MapPost("/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder", (SalesOrderCreateRequest req, SapMockStore store) =>

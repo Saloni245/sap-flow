@@ -1,3 +1,5 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace SapProject.Models;
 
 public enum StatusPedido
@@ -25,6 +27,9 @@ public class PedidoImportado
     public DateTime CriadoEm { get; set; } = DateTime.UtcNow;
     public DateTime AtualizadoEm { get; set; } = DateTime.UtcNow;
     public string? MensagemErro { get; set; }
+
+    [ConcurrencyCheck]
+    public Guid VersionToken { get; set; } = Guid.NewGuid();
 
     public List<PedidoImportadoItem> Itens { get; set; } = [];
     public List<LogIntegracaoSap> Logs { get; set; } = [];

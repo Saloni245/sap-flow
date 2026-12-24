@@ -40,11 +40,33 @@ public class OrderProcessingService(
                 existing.Id);
         }
 
-        // Fetch SAP catalog so Gemini can suggest closest Material for unmapped SKUs
         var sapProducts = await sapClient.GetProductsAsync(ct);
         var (extracted, rawJson) = await geminiParser.ExtractOrderAsync(pdfText, sapProducts, ct);
 
         var cnpjClean = new string((extracted.Cnpj ?? string.Empty).Where(char.IsDigit).ToArray());
+
+        // Business-key idempotency: block same CNPJ + NumeroPedido even across different PDF files
+        if (!string.IsNullOrWhiteSpace(cnpjClean) && !string.IsNullOrWhiteSpace(extracted.NumeroPedido))
+        {
+            var duplicateOrder = await db.PedidosImportados
+                .Where(p => p.CnpjCliente == cnpjClean &&
+                            p.NumeroPedidoCliente == extracted.NumeroPedido &&
+                            (p.Status == StatusPedido.Aguardando ||
+                             p.Status == StatusPedido.Processando ||
+                             p.Status == StatusPedido.Sincronizado))
+                .OrderByDescending(p => p.Id)
+                .FirstOrDefaultAsync(ct);
+
+            if (duplicateOrder is not null)
+            {
+                return new UploadOrderResult(
+                    false,
+                    $"Pedido '{extracted.NumeroPedido}' para o CNPJ {cnpjClean} já foi importado (Pedido #{duplicateOrder.Id} - Status: {duplicateOrder.Status}).",
+                    null,
+                    duplicateOrder.Id);
+            }
+        }
+
         var bp = await sapClient.GetBusinessPartnerByCnpjAsync(cnpjClean, ct);
 
         var deParaList = await db.DeParaClienteMateriais
@@ -111,6 +133,9 @@ public class OrderProcessingService(
         if (pedido is null)
             return (false, "Pedido não encontrado.");
 
+        if (pedido.Status is not (StatusPedido.Rascunho or StatusPedido.Erro))
+            return (false, "Pedido já enviado ou em processamento.");
+
         if (!string.IsNullOrWhiteSpace(soldToPartySap))
             pedido.SoldToPartySap = soldToPartySap.Trim();
 
@@ -165,7 +190,16 @@ public class OrderProcessingService(
         pedido.Status = StatusPedido.Aguardando;
         pedido.MensagemErro = null;
         pedido.AtualizadoEm = DateTime.UtcNow;
-        await db.SaveChangesAsync(ct);
+        pedido.VersionToken = Guid.NewGuid();
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return (false, "Pedido já enviado ou em processamento.");
+        }
 
         backgroundJobs.Enqueue<SapIntegrationJobs>(job => job.ProcessarPedidoSapAsync(pedido.Id));
         return (true, null);

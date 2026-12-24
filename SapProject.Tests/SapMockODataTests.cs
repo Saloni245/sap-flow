@@ -149,5 +149,38 @@ public class SapMockODataTests : IClassFixture<SapMockFactory>
         Assert.Equal(1, results.GetArrayLength());
         Assert.Equal("100001", results[0].GetProperty("BusinessPartner").GetString());
     }
+
+    [Fact]
+    public async Task GetSalesOrder_FilterByPurchaseOrderByCustomer_ReturnsMatchingOrder()
+    {
+        using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
+        AddBasicAuth(client);
+
+        using var fetchReq = new HttpRequestMessage(HttpMethod.Get, "/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder?$top=1");
+        fetchReq.Headers.Add("X-CSRF-Token", "Fetch");
+        var fetchRes = await client.SendAsync(fetchReq);
+        var token = fetchRes.Headers.GetValues("X-CSRF-Token").First();
+
+        var poNum = $"PO-FILTER-{Guid.NewGuid():N}"[..18];
+        var payload = new
+        {
+            SoldToParty = "100001",
+            PurchaseOrderByCustomer = poNum,
+            to_Item = new { results = new[] { new { Material = "MAT-FRANGO-001", RequestedQuantity = 2m } } }
+        };
+
+        using var postReq = new HttpRequestMessage(HttpMethod.Post, "/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder");
+        postReq.Headers.Add("X-CSRF-Token", token);
+        postReq.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
+        var postRes = await client.SendAsync(postReq);
+        Assert.Equal(HttpStatusCode.Created, postRes.StatusCode);
+
+        var filterRes = await client.GetAsync($"/sap/opu/odata/sap/API_SALES_ORDER_SRV/A_SalesOrder?$filter=PurchaseOrderByCustomer eq '{poNum}'");
+        filterRes.EnsureSuccessStatusCode();
+        using var doc = JsonDocument.Parse(await filterRes.Content.ReadAsStringAsync());
+        var results = doc.RootElement.GetProperty("d").GetProperty("results");
+        Assert.Equal(1, results.GetArrayLength());
+        Assert.Equal(poNum, results[0].GetProperty("PurchaseOrderByCustomer").GetString());
+    }
 }
 

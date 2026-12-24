@@ -218,6 +218,113 @@ public class SapProjectCoreTests : IClassFixture<SapMockFactory>
         Assert.Equal("MAT-QUEIJO-005", order.Itens[2].MaterialSapSugerido);
     }
 
+    [Fact]
+    public async Task ApproveAndEnqueueAsync_WhenAlreadyApproved_ReturnsFalse()
+    {
+        var dbOptions = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase($"sapflow-double-{Guid.NewGuid():N}")
+            .Options;
+
+        await using var db = new AppDbContext(dbOptions);
+        var pedido = new SapProject.Models.PedidoImportado
+        {
+            NomeArquivo = "pedido.pdf",
+            HashSha256 = "hash-1",
+            NumeroPedidoCliente = "PO-200",
+            CnpjCliente = "12345678000190",
+            NomeCliente = "Supermercados Vale Verde Ltda",
+            SoldToPartySap = "100001",
+            Status = SapProject.Models.StatusPedido.Rascunho,
+            Itens =
+            [
+                new SapProject.Models.PedidoImportadoItem
+                {
+                    CodigoSkuCliente = "VV-FRG-10",
+                    DescricaoCliente = "Frango 10kg",
+                    Quantidade = 5,
+                    Unidade = "CX"
+                }
+            ]
+        };
+        db.PedidosImportados.Add(pedido);
+        await db.SaveChangesAsync();
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SapGateway:Username"] = "sap_integ",
+                ["SapGateway:Password"] = "SapFlow2026!"
+            })
+            .Build();
+        var csrfHandler = new SapCsrfDelegatingHandler(config) { InnerHandler = _mockFactory.Server.CreateHandler() };
+        using var httpClient = new HttpClient(csrfHandler) { BaseAddress = _mockFactory.Server.BaseAddress };
+        var odataClient = new SapODataClient(httpClient);
+        var fakeJobs = new FakeBackgroundJobClient();
+        var service = new OrderProcessingService(db, new PdfExtractorService(), new GeminiOrderParserService(new HttpClient(), config), odataClient, fakeJobs);
+
+        var itemId = pedido.Itens[0].Id;
+        var first = await service.ApproveAndEnqueueAsync(pedido.Id, "100001", new Dictionary<int, string> { [itemId] = "MAT-FRANGO-001" });
+        var second = await service.ApproveAndEnqueueAsync(pedido.Id, "100001", new Dictionary<int, string> { [itemId] = "MAT-FRANGO-001" });
+
+        Assert.True(first.Success);
+        Assert.False(second.Success);
+        Assert.Equal(1, fakeJobs.EnqueuedCount);
+    }
+
+    [Fact]
+    public async Task ProcessarPedidoSapAsync_WhenOrderAlreadyExistsInSap_SyncsWithoutDuplicatePost()
+    {
+        var dbOptions = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase($"sapflow-prepost-{Guid.NewGuid():N}")
+            .Options;
+
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["SapGateway:Username"] = "sap_integ",
+                ["SapGateway:Password"] = "SapFlow2026!"
+            })
+            .Build();
+        var csrfHandler = new SapCsrfDelegatingHandler(config) { InnerHandler = _mockFactory.Server.CreateHandler() };
+        using var httpClient = new HttpClient(csrfHandler) { BaseAddress = _mockFactory.Server.BaseAddress };
+        var odataClient = new SapODataClient(httpClient);
+
+        var poNum = $"PO-PREPOST-{Guid.NewGuid():N}"[..18];
+        var created = await odataClient.CreateSalesOrderDeepInsertAsync(
+            "100001", poNum, DateTime.UtcNow.AddDays(3),
+            [new SapSalesOrderItemPayload("000010", "MAT-FRANGO-001", 3m, "CX")]);
+        Assert.True(created.Success);
+
+        await using var db = new AppDbContext(dbOptions);
+        var pedido = new SapProject.Models.PedidoImportado
+        {
+            NomeArquivo = "pedido.pdf",
+            HashSha256 = "hash-prepost",
+            NumeroPedidoCliente = poNum,
+            CnpjCliente = "12345678000190",
+            SoldToPartySap = "100001",
+            Status = SapProject.Models.StatusPedido.Aguardando,
+            Itens =
+            [
+                new SapProject.Models.PedidoImportadoItem
+                {
+                    CodigoSkuCliente = "VV-FRG-10",
+                    MaterialSap = "MAT-FRANGO-001",
+                    Quantidade = 3m,
+                    Unidade = "CX"
+                }
+            ]
+        };
+        db.PedidosImportados.Add(pedido);
+        await db.SaveChangesAsync();
+
+        var job = new SapIntegrationJobs(db, odataClient, NullLogger<SapIntegrationJobs>.Instance);
+        await job.ProcessarPedidoSapAsync(pedido.Id);
+
+        Assert.Equal(SapProject.Models.StatusPedido.Sincronizado, pedido.Status);
+        Assert.Equal(created.SalesOrderNumber, pedido.SalesOrderSap);
+    }
+
     private sealed class FakeBackgroundJobClient : Hangfire.IBackgroundJobClient
     {
         public int EnqueuedCount { get; private set; }
